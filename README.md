@@ -94,6 +94,7 @@ As Fases 0 a 5 e 7 a 9 foram concluídas. Google Drive, Dropbox e recuperação 
 - Adicionados progresso, retentativas exponenciais para indisponibilidade temporária, mensagens de erro seguras e cancelamento enquanto o trabalho ainda está na fila.
 - A interface permite selecionar um arquivo e uma conta de destino na pasta raiz, acompanhar a fila e cancelar transferências pendentes.
 - O OAuth agora pede somente as permissões adicionais necessárias: leitura de conteúdo no Google Drive e leitura/escrita de conteúdo no Dropbox. As conexões antigas não ganham permissões automaticamente: devem ser reconectadas pela pessoa usuária antes de transferir.
+- O fluxo foi validado em 07/12/2026 com uma transferência real de arquivo entre provedores, mantendo o conteúdo fora do Cloud Hub.
 
 ## Tecnologias utilizadas
 
