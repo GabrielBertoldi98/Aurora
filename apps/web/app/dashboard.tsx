@@ -11,54 +11,72 @@ import {
   type FileSort,
 } from './dashboard-utils';
 
-type SupportedProvider = 'google-drive' | 'dropbox';
-type ProviderFilter = 'all' | SupportedProvider;
-
-interface CloudConnection {
-  readonly id: string;
-  readonly provider: SupportedProvider;
-  readonly accountEmail: string | null;
-  readonly accountName: string | null;
-  readonly status: string;
-}
-
-interface Breadcrumb {
-  readonly name: string;
-  readonly remoteId: string;
-}
-
-type TransferStatus = 'queued' | 'running' | 'retrying' | 'succeeded' | 'failed' | 'cancelled';
-
-interface CloudTransfer {
-  readonly id: string;
-  readonly sourceConnectionId: string;
-  readonly sourceName: string;
-  readonly destinationConnectionId: string;
-  readonly destinationName: string;
-  readonly status: TransferStatus;
-  readonly progressBytes: string;
-  readonly sourceSizeBytes: string | null;
-  readonly errorCode: string | null;
-}
-
-const providerNames: Record<SupportedProvider, string> = {
-  'google-drive': 'Google Drive',
-  dropbox: 'Dropbox',
+type Provider = 'google-drive' | 'dropbox';
+type Filter = 'all' | Provider;
+type Status = 'queued' | 'running' | 'retrying' | 'succeeded' | 'failed' | 'cancelled';
+type ConflictStrategy = 'fail' | 'rename';
+type Connection = {
+  id: string;
+  provider: Provider;
+  accountEmail: string | null;
+  accountName: string | null;
+  status: string;
+};
+type Crumb = { name: string; remoteId: string };
+type Transfer = {
+  id: string;
+  sourceName: string;
+  destinationConnectionId: string;
+  destinationParentRemoteId: string | null;
+  destinationName: string;
+  conflictStrategy: ConflictStrategy;
+  status: Status;
+  progressBytes: string;
+  sourceSizeBytes: string | null;
+  errorCode: string | null;
 };
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === 'object';
+const names: Record<Provider, string> = { 'google-drive': 'Google Drive', dropbox: 'Dropbox' };
+const statuses = ['queued', 'running', 'retrying', 'succeeded', 'failed', 'cancelled'];
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  Boolean(value) && typeof value === 'object';
+
+function parseFile(value: unknown): CloudFile | null {
+  if (
+    !isRecord(value) ||
+    typeof value.remoteId !== 'string' ||
+    typeof value.connectionId !== 'string' ||
+    typeof value.name !== 'string' ||
+    (value.provider !== 'google-drive' && value.provider !== 'dropbox') ||
+    (value.kind !== 'file' && value.kind !== 'folder')
+  )
+    return null;
+  const date = (input: unknown) =>
+    typeof input === 'string' && !Number.isNaN(new Date(input).getTime()) ? new Date(input) : null;
+  return {
+    remoteId: value.remoteId,
+    connectionId: value.connectionId,
+    provider: value.provider,
+    name: value.name,
+    kind: value.kind,
+    mimeType: typeof value.mimeType === 'string' ? value.mimeType : null,
+    sizeBytes: typeof value.sizeBytes === 'number' ? value.sizeBytes : null,
+    createdAt: date(value.createdAt),
+    modifiedAt: date(value.modifiedAt),
+    parentRemoteId: typeof value.parentRemoteId === 'string' ? value.parentRemoteId : null,
+    webUrl:
+      typeof value.webUrl === 'string' && value.webUrl.startsWith('https://') ? value.webUrl : null,
+    providerMetadata: {},
+  };
 }
 
-function parseConnection(value: unknown): CloudConnection | null {
-  if (!isRecord(value) || typeof value.id !== 'string') {
+function parseConnection(value: unknown): Connection | null {
+  if (
+    !isRecord(value) ||
+    typeof value.id !== 'string' ||
+    (value.provider !== 'google-drive' && value.provider !== 'dropbox')
+  )
     return null;
-  }
-
-  if (value.provider !== 'google-drive' && value.provider !== 'dropbox') {
-    return null;
-  }
-
   return {
     id: value.id,
     provider: value.provider,
@@ -68,503 +86,227 @@ function parseConnection(value: unknown): CloudConnection | null {
   };
 }
 
-function parseDate(value: unknown): Date | null {
-  if (typeof value !== 'string') {
-    return null;
-  }
-
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? null : date;
-}
-
-function parseFile(value: unknown): CloudFile | null {
-  if (!isRecord(value)) {
-    return null;
-  }
-
-  if (
-    typeof value.remoteId !== 'string' ||
-    typeof value.connectionId !== 'string' ||
-    typeof value.name !== 'string' ||
-    (value.provider !== 'google-drive' && value.provider !== 'dropbox') ||
-    (value.kind !== 'file' && value.kind !== 'folder')
-  ) {
-    return null;
-  }
-
-  return {
-    remoteId: value.remoteId,
-    connectionId: value.connectionId,
-    provider: value.provider,
-    name: value.name,
-    kind: value.kind,
-    mimeType: typeof value.mimeType === 'string' ? value.mimeType : null,
-    sizeBytes: typeof value.sizeBytes === 'number' && value.sizeBytes >= 0 ? value.sizeBytes : null,
-    createdAt: parseDate(value.createdAt),
-    modifiedAt: parseDate(value.modifiedAt),
-    parentRemoteId: typeof value.parentRemoteId === 'string' ? value.parentRemoteId : null,
-    webUrl:
-      typeof value.webUrl === 'string' && value.webUrl.startsWith('https://') ? value.webUrl : null,
-    providerMetadata: {},
-  };
-}
-
-function parseTransfer(value: unknown): CloudTransfer | null {
+function parseTransfer(value: unknown): Transfer | null {
   if (
     !isRecord(value) ||
     typeof value.id !== 'string' ||
-    typeof value.sourceConnectionId !== 'string' ||
     typeof value.sourceName !== 'string' ||
     typeof value.destinationConnectionId !== 'string' ||
     typeof value.destinationName !== 'string' ||
     typeof value.progressBytes !== 'string' ||
     (typeof value.sourceSizeBytes !== 'string' && value.sourceSizeBytes !== null) ||
-    (typeof value.errorCode !== 'string' && value.errorCode !== null) ||
-    !['queued', 'running', 'retrying', 'succeeded', 'failed', 'cancelled'].includes(
-      String(value.status),
-    )
-  ) {
+    (typeof value.destinationParentRemoteId !== 'string' &&
+      value.destinationParentRemoteId !== null) ||
+    (value.conflictStrategy !== 'fail' && value.conflictStrategy !== 'rename') ||
+    !statuses.includes(String(value.status))
+  )
     return null;
-  }
-
   return {
     id: value.id,
-    sourceConnectionId: value.sourceConnectionId,
     sourceName: value.sourceName,
     destinationConnectionId: value.destinationConnectionId,
+    destinationParentRemoteId: value.destinationParentRemoteId,
     destinationName: value.destinationName,
-    status: value.status as TransferStatus,
+    conflictStrategy: value.conflictStrategy,
+    status: value.status as Status,
     progressBytes: value.progressBytes,
     sourceSizeBytes: value.sourceSizeBytes,
-    errorCode: value.errorCode,
+    errorCode: typeof value.errorCode === 'string' ? value.errorCode : null,
   };
 }
 
-function requestErrorMessage(response: Response): string {
-  if (response.status === 401) {
-    return 'Sua sessão expirou ou esta conexão precisa ser refeita.';
-  }
-
-  if (response.status === 409) {
-    return 'Reconecte as duas contas para autorizar a transferÃªncia de arquivos.';
-  }
-
-  return 'Não foi possível carregar os dados. Tente novamente.';
+function errorFor(response: Response): string {
+  if (response.status === 401) return 'Sua sessão expirou ou esta conexão precisa ser refeita.';
+  if (response.status === 409)
+    return 'Reconecte as contas ou escolha outra opção para concluir a transferência.';
+  return 'Não foi possível concluir a solicitação. Tente novamente.';
 }
 
 export function Dashboard({ userEmail }: { readonly userEmail: string }) {
-  const [connections, setConnections] = useState<CloudConnection[]>([]);
-  const [connectionError, setConnectionError] = useState<string>();
-  const [isLoadingConnections, setIsLoadingConnections] = useState(true);
-  const [providerFilter, setProviderFilter] = useState<ProviderFilter>('all');
-  const [selectedConnectionId, setSelectedConnectionId] = useState<string>();
-  const [breadcrumbs, setBreadcrumbs] = useState<Breadcrumb[]>([]);
+  const [connections, setConnections] = useState<Connection[]>([]);
+  const [filter, setFilter] = useState<Filter>('all');
+  const [selectedId, setSelectedId] = useState<string>();
+  const [crumbs, setCrumbs] = useState<Crumb[]>([]);
   const [files, setFiles] = useState<CloudFile[]>([]);
-  const [nextCursor, setNextCursor] = useState<string | null>(null);
-  const [filesError, setFilesError] = useState<string>();
-  const [isLoadingFiles, setIsLoadingFiles] = useState(false);
-  const [isLoadingMore, setIsLoadingMore] = useState(false);
-  const [allFilesWarning, setAllFilesWarning] = useState<string>();
-  const [connectingProvider, setConnectingProvider] = useState<SupportedProvider>();
+  const [cursor, setCursor] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [sort, setSort] = useState<FileSort>('name');
+  const [error, setError] = useState<string>();
   const [notice, setNotice] = useState<string>();
-  const [transfers, setTransfers] = useState<CloudTransfer[]>([]);
-  const [transfersError, setTransfersError] = useState<string>();
-  const [transferSource, setTransferSource] = useState<CloudFile>();
-  const [transferDestinationId, setTransferDestinationId] = useState<string>();
-  const [isSubmittingTransfer, setIsSubmittingTransfer] = useState(false);
+  const [transfers, setTransfers] = useState<Transfer[]>([]);
+  const [source, setSource] = useState<CloudFile>();
+  const [destinationId, setDestinationId] = useState<string>();
+  const [destinationCrumbs, setDestinationCrumbs] = useState<Crumb[]>([]);
+  const [destinationFolders, setDestinationFolders] = useState<CloudFile[]>([]);
+  const [conflict, setConflict] = useState<ConflictStrategy>('fail');
+  const [loading, setLoading] = useState(false);
 
-  const activeConnections = useMemo(
-    () => connections.filter((connection) => connection.status === 'active'),
+  const active = useMemo(
+    () => connections.filter((item) => item.status === 'active'),
     [connections],
   );
-  const visibleConnections = useMemo(
-    () =>
-      connections.filter(
-        (connection) => providerFilter === 'all' || connection.provider === providerFilter,
-      ),
-    [connections, providerFilter],
-  );
-  const selectedConnection = activeConnections.find(
-    (connection) => connection.id === selectedConnectionId,
-  );
-  const isAllConnectionsView = providerFilter === 'all' && !selectedConnectionId;
-  const parentRemoteId = breadcrumbs.at(-1)?.remoteId ?? null;
-  const displayedFiles = useMemo(
-    () => filterAndSortFiles(files, search, sort),
-    [files, search, sort],
-  );
-  const isTransferInProgress = transfers.some(
-    (transfer) =>
-      transfer.status === 'queued' ||
-      transfer.status === 'running' ||
-      transfer.status === 'retrying',
+  const selected = active.find((item) => item.id === selectedId);
+  const parentId = crumbs.at(-1)?.remoteId ?? null;
+  const destinationParentId = destinationCrumbs.at(-1)?.remoteId ?? null;
+  const visible = useMemo(() => filterAndSortFiles(files, search, sort), [files, search, sort]);
+  const inProgress = transfers.some((item) =>
+    ['queued', 'running', 'retrying'].includes(item.status),
   );
 
-  const loadConnections = useCallback(async (signal?: AbortSignal) => {
-    setIsLoadingConnections(true);
-    setConnectionError(undefined);
-
-    try {
-      const response = await fetch('/api/cloud-connections', {
-        credentials: 'same-origin',
-        signal,
-      });
-
-      if (!response.ok) {
-        throw new Error(requestErrorMessage(response));
-      }
-
-      const payload: unknown = await response.json();
-      if (!Array.isArray(payload)) {
-        throw new Error('A resposta de conexões não foi reconhecida.');
-      }
-
-      setConnections(
-        payload
-          .map(parseConnection)
-          .filter((connection): connection is CloudConnection => Boolean(connection)),
-      );
-    } catch (error) {
-      if (error instanceof DOMException && error.name === 'AbortError') {
-        return;
-      }
-
-      setConnectionError(
-        error instanceof Error ? error.message : 'Não foi possível carregar conexões.',
-      );
-    } finally {
-      if (!signal?.aborted) {
-        setIsLoadingConnections(false);
-      }
-    }
+  const loadConnections = useCallback(async () => {
+    const response = await fetch('/api/cloud-connections', { credentials: 'same-origin' });
+    if (!response.ok) throw new Error(errorFor(response));
+    const payload: unknown = await response.json();
+    if (!Array.isArray(payload)) throw new Error('A resposta de conexões não foi reconhecida.');
+    setConnections(
+      payload.map(parseConnection).filter((item): item is Connection => Boolean(item)),
+    );
   }, []);
-
   const loadTransfers = useCallback(async () => {
-    try {
-      const response = await fetch('/api/transfers', { credentials: 'same-origin' });
-      if (!response.ok) {
-        throw new Error(requestErrorMessage(response));
-      }
-      const payload: unknown = await response.json();
-      if (!Array.isArray(payload)) {
-        throw new Error('A resposta de transferÃªncias nÃ£o foi reconhecida.');
-      }
-      setTransfers(
-        payload
-          .map(parseTransfer)
-          .filter((transfer): transfer is CloudTransfer => Boolean(transfer)),
-      );
-      setTransfersError(undefined);
-    } catch (error) {
-      setTransfersError(
-        error instanceof Error ? error.message : 'NÃ£o foi possÃ­vel carregar as transferÃªncias.',
-      );
-    }
+    const response = await fetch('/api/transfers', { credentials: 'same-origin' });
+    if (!response.ok) throw new Error(errorFor(response));
+    const payload: unknown = await response.json();
+    if (!Array.isArray(payload))
+      throw new Error('A resposta de transferências não foi reconhecida.');
+    setTransfers(payload.map(parseTransfer).filter((item): item is Transfer => Boolean(item)));
   }, []);
-
-  const loadFiles = useCallback(
-    async (options: { readonly cursor: string | null; readonly append: boolean }) => {
-      if (!selectedConnection) {
-        return;
-      }
-
-      if (options.append) {
-        setIsLoadingMore(true);
-      } else {
-        setIsLoadingFiles(true);
-      }
-      setFilesError(undefined);
-      setAllFilesWarning(undefined);
-
-      try {
-        const parameters = new URLSearchParams({ pageSize: '50' });
-        if (parentRemoteId) {
-          parameters.set('parentRemoteId', parentRemoteId);
-        }
-        if (options.cursor) {
-          parameters.set('cursor', options.cursor);
-        }
-
-        const response = await fetch(
-          `/api/cloud-connections/${encodeURIComponent(selectedConnection.id)}/files?${parameters.toString()}`,
-          { credentials: 'same-origin' },
-        );
-        if (!response.ok) {
-          throw new Error(requestErrorMessage(response));
-        }
-
-        const payload: unknown = await response.json();
-        if (!isRecord(payload) || !Array.isArray(payload.items)) {
-          throw new Error('A resposta de arquivos não foi reconhecida.');
-        }
-
-        const page = payload.items
-          .map(parseFile)
-          .filter((file): file is CloudFile => Boolean(file));
-        setFiles((currentFiles) => (options.append ? [...currentFiles, ...page] : page));
-        setNextCursor(typeof payload.nextCursor === 'string' ? payload.nextCursor : null);
-      } catch (error) {
-        setFilesError(
-          error instanceof Error ? error.message : 'Não foi possível carregar os arquivos.',
-        );
-      } finally {
-        if (options.append) {
-          setIsLoadingMore(false);
-        } else {
-          setIsLoadingFiles(false);
-        }
-      }
-    },
-    [parentRemoteId, selectedConnection],
-  );
-
-  const loadAllFiles = useCallback(async () => {
-    setIsLoadingFiles(true);
-    setFilesError(undefined);
-    setAllFilesWarning(undefined);
-    setNextCursor(null);
-
-    const results = await Promise.allSettled(
-      activeConnections.map(async (connection) => {
-        const parameters = new URLSearchParams({ pageSize: '50' });
-        const response = await fetch(
-          `/api/cloud-connections/${encodeURIComponent(connection.id)}/files?${parameters.toString()}`,
-          { credentials: 'same-origin' },
-        );
-
-        if (!response.ok) {
-          throw new Error(requestErrorMessage(response));
-        }
-
-        const payload: unknown = await response.json();
-        if (!isRecord(payload) || !Array.isArray(payload.items)) {
-          throw new Error('A resposta de arquivos não foi reconhecida.');
-        }
-
-        return payload.items.map(parseFile).filter((file): file is CloudFile => Boolean(file));
-      }),
-    );
-
-    const loadedFiles = results.flatMap((result) =>
-      result.status === 'fulfilled' ? result.value : [],
-    );
-    const failures = results.filter((result) => result.status === 'rejected').length;
-
-    setFiles(loadedFiles);
-    if (failures === activeConnections.length && failures > 0) {
-      setFilesError('Não foi possível carregar os arquivos das conexões ativas.');
-    } else if (failures > 0) {
-      setAllFilesWarning(
-        'Algumas conexões não puderam ser carregadas. Reconecte a conta indicada se necessário.',
+  const getFiles = useCallback(
+    async (connectionId: string, parent: string | null, pageCursor?: string | null) => {
+      const parameters = new URLSearchParams({ pageSize: '50' });
+      if (parent) parameters.set('parentRemoteId', parent);
+      if (pageCursor) parameters.set('cursor', pageCursor);
+      const response = await fetch(
+        `/api/cloud-connections/${encodeURIComponent(connectionId)}/files?${parameters}`,
+        { credentials: 'same-origin' },
       );
-    }
-    setIsLoadingFiles(false);
-  }, [activeConnections]);
-
-  async function connectProvider(provider: SupportedProvider) {
-    setConnectingProvider(provider);
-    setNotice(undefined);
-
-    try {
-      const response = await fetch(`/api/cloud-connections/${provider}/connect`, {
-        method: 'POST',
-        credentials: 'same-origin',
-      });
+      if (!response.ok) throw new Error(errorFor(response));
       const payload: unknown = await response.json();
-
-      if (
-        !response.ok ||
-        !isRecord(payload) ||
-        typeof payload.authorizationUrl !== 'string' ||
-        !payload.authorizationUrl.startsWith('https://')
-      ) {
-        throw new Error(`Não foi possível iniciar a conexão com ${providerNames[provider]}.`);
-      }
-
-      window.location.assign(payload.authorizationUrl);
-    } catch (error) {
-      setNotice(
-        error instanceof Error
-          ? error.message
-          : `Não foi possível conectar ${providerNames[provider]}.`,
+      if (!isRecord(payload) || !Array.isArray(payload.items))
+        throw new Error('A resposta de arquivos não foi reconhecida.');
+      return {
+        items: payload.items.map(parseFile).filter((item): item is CloudFile => Boolean(item)),
+        next: typeof payload.nextCursor === 'string' ? payload.nextCursor : null,
+      };
+    },
+    [],
+  );
+  const loadDestinationFolders = useCallback(async () => {
+    if (!source || !destinationId) return;
+    try {
+      setDestinationFolders(
+        (await getFiles(destinationId, destinationParentId)).items.filter(
+          (item) => item.kind === 'folder',
+        ),
       );
-      setConnectingProvider(undefined);
+    } catch (reason) {
+      setError(
+        reason instanceof Error
+          ? reason.message
+          : 'Não foi possível carregar as pastas de destino.',
+      );
     }
-  }
+  }, [destinationId, destinationParentId, getFiles, source]);
 
   useEffect(() => {
-    const controller = new AbortController();
-    const timeoutId = window.setTimeout(() => void loadConnections(controller.signal), 0);
-    return () => {
-      controller.abort();
-      window.clearTimeout(timeoutId);
+    const timer = window.setTimeout(() => {
+      void Promise.all([loadConnections(), loadTransfers()]).catch((reason: unknown) =>
+        setError(
+          reason instanceof Error ? reason.message : 'Não foi possível carregar o dashboard.',
+        ),
+      );
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [loadConnections, loadTransfers]);
+  useEffect(() => {
+    const load = async () => {
+      try {
+        if (filter === 'all' && !selectedId) {
+          const results = await Promise.all(
+            active.map((connection) => getFiles(connection.id, null)),
+          );
+          setFiles(results.flatMap((result) => result.items));
+          setCursor(null);
+        } else if (selected) {
+          const result = await getFiles(selected.id, parentId);
+          setFiles(result.items);
+          setCursor(result.next);
+        }
+      } catch (reason) {
+        setError(
+          reason instanceof Error ? reason.message : 'Não foi possível carregar os arquivos.',
+        );
+      }
     };
-  }, [loadConnections]);
-
+    if (active.length) void load();
+  }, [active, filter, getFiles, parentId, selected, selectedId]);
   useEffect(() => {
-    const timeoutId = window.setTimeout(() => void loadTransfers(), 0);
-    return () => window.clearTimeout(timeoutId);
-  }, [loadTransfers]);
-
+    if (!source) return;
+    const timer = window.setTimeout(() => void loadDestinationFolders(), 0);
+    return () => window.clearTimeout(timer);
+  }, [loadDestinationFolders, source]);
   useEffect(() => {
-    if (!isTransferInProgress) {
-      return;
-    }
+    if (!inProgress) return;
+    const timer = window.setInterval(() => void loadTransfers(), 3_000);
+    return () => window.clearInterval(timer);
+  }, [inProgress, loadTransfers]);
 
-    const intervalId = window.setInterval(() => void loadTransfers(), 3_000);
-    return () => window.clearInterval(intervalId);
-  }, [isTransferInProgress, loadTransfers]);
-
-  useEffect(() => {
-    const query = new URLSearchParams(window.location.search);
-    if (query.get('googleDrive') === 'connected' || query.get('dropbox') === 'connected') {
-      const timeoutId = window.setTimeout(() => {
-        setNotice('Conta conectada com sucesso. Atualizamos suas conexões.');
-        window.history.replaceState({}, '', window.location.pathname);
-        void loadConnections();
-      }, 0);
-      return () => window.clearTimeout(timeoutId);
-    }
-  }, [loadConnections]);
-
-  useEffect(() => {
-    if (isAllConnectionsView && activeConnections.length > 0) {
-      const timeoutId = window.setTimeout(() => void loadAllFiles(), 0);
-      return () => window.clearTimeout(timeoutId);
-    }
-
-    if (selectedConnection) {
-      const timeoutId = window.setTimeout(() => void loadFiles({ cursor: null, append: false }), 0);
-      return () => window.clearTimeout(timeoutId);
-    }
-  }, [activeConnections.length, isAllConnectionsView, loadAllFiles, loadFiles, selectedConnection]);
-
-  function selectConnection(connectionId: string) {
-    const connection = activeConnections.find((candidate) => candidate.id === connectionId);
-    if (!connection) {
-      return;
-    }
-
-    setProviderFilter(connection.provider);
-    setSelectedConnectionId(connectionId);
-    setBreadcrumbs([]);
+  function chooseConnection(connection: Connection) {
+    setFilter(connection.provider);
+    setSelectedId(connection.id);
+    setCrumbs([]);
     setSearch('');
-    setFiles([]);
-    setNextCursor(null);
-    setAllFilesWarning(undefined);
   }
-
-  function selectProviderFilter(provider: ProviderFilter) {
-    setProviderFilter(provider);
-    setSelectedConnectionId(
-      provider === 'all'
-        ? undefined
-        : activeConnections.find((connection) => connection.provider === provider)?.id,
-    );
-    setBreadcrumbs([]);
-    setSearch('');
-    setFiles([]);
-    setNextCursor(null);
-    setAllFilesWarning(undefined);
+  function chooseSource(file: CloudFile) {
+    setSource(file);
+    setDestinationId(active.find((item) => item.id !== file.connectionId)?.id ?? active[0]?.id);
+    setDestinationCrumbs([]);
+    setConflict('fail');
+    setError(undefined);
   }
-
-  function openFolder(file: CloudFile) {
-    const connection = activeConnections.find((candidate) => candidate.id === file.connectionId);
-    if (!connection) {
-      return;
-    }
-
-    setProviderFilter(connection.provider);
-    setSelectedConnectionId(connection.id);
-    setBreadcrumbs([{ name: file.name, remoteId: file.remoteId }]);
-    setSearch('');
-    setFiles([]);
-    setNextCursor(null);
-    setAllFilesWarning(undefined);
-  }
-
-  function navigateToBreadcrumb(index: number) {
-    setBreadcrumbs((current) => current.slice(0, index + 1));
-    setSearch('');
-    setFiles([]);
-    setNextCursor(null);
-    setAllFilesWarning(undefined);
-  }
-
-  function navigateToRoot() {
-    setBreadcrumbs([]);
-    setSearch('');
-    setFiles([]);
-    setNextCursor(null);
-    setAllFilesWarning(undefined);
-  }
-
-  function startTransfer(file: CloudFile) {
-    setTransferSource(file);
-    setTransferDestinationId(
-      activeConnections.find((connection) => connection.id !== file.connectionId)?.id ??
-        activeConnections[0]?.id,
-    );
-    setTransfersError(undefined);
-  }
-
-  async function submitTransfer() {
-    if (!transferSource || !transferDestinationId) {
-      return;
-    }
-
-    setIsSubmittingTransfer(true);
-    setTransfersError(undefined);
+  async function createTransfer() {
+    if (!source || !destinationId) return;
+    setLoading(true);
     try {
       const response = await fetch('/api/transfers', {
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
-          sourceConnectionId: transferSource.connectionId,
-          sourceRemoteId: transferSource.remoteId,
-          sourceName: transferSource.name,
-          sourceMimeType: transferSource.mimeType,
-          sourceSizeBytes: transferSource.sizeBytes,
-          destinationConnectionId: transferDestinationId,
-          destinationName: transferSource.name,
+          sourceConnectionId: source.connectionId,
+          sourceRemoteId: source.remoteId,
+          sourceName: source.name,
+          sourceMimeType: source.mimeType,
+          sourceSizeBytes: source.sizeBytes,
+          destinationConnectionId: destinationId,
+          destinationParentRemoteId: destinationParentId,
+          destinationName: source.name,
+          conflictStrategy: conflict,
         }),
       });
-      if (!response.ok) {
-        throw new Error(requestErrorMessage(response));
-      }
-
-      setTransferSource(undefined);
+      if (!response.ok) throw new Error(errorFor(response));
+      setSource(undefined);
       setNotice(
-        'TransferÃªncia adicionada Ã  fila. O arquivo Ã© enviado diretamente entre os provedores.',
+        'Transferência adicionada à fila. O arquivo é enviado diretamente entre os provedores.',
       );
       await loadTransfers();
-    } catch (error) {
-      setTransfersError(
-        error instanceof Error ? error.message : 'NÃ£o foi possÃ­vel criar a transferÃªncia.',
+    } catch (reason) {
+      setError(
+        reason instanceof Error ? reason.message : 'Não foi possível criar a transferência.',
       );
     } finally {
-      setIsSubmittingTransfer(false);
+      setLoading(false);
     }
   }
-
-  async function cancelTransfer(transferId: string) {
-    try {
-      const response = await fetch(`/api/transfers/${encodeURIComponent(transferId)}/cancel`, {
-        method: 'POST',
-        credentials: 'same-origin',
-      });
-      if (!response.ok) {
-        throw new Error(requestErrorMessage(response));
-      }
-      await loadTransfers();
-    } catch (error) {
-      setTransfersError(
-        error instanceof Error ? error.message : 'NÃ£o foi possÃ­vel cancelar a transferÃªncia.',
-      );
+  async function cancelTransfer(id: string) {
+    const response = await fetch(`/api/transfers/${encodeURIComponent(id)}/cancel`, {
+      method: 'POST',
+      credentials: 'same-origin',
+    });
+    if (!response.ok) {
+      setError(errorFor(response));
+      return;
     }
+    await loadTransfers();
   }
 
   return (
@@ -572,330 +314,264 @@ export function Dashboard({ userEmail }: { readonly userEmail: string }) {
       <header className="flex flex-col gap-4 border-b border-slate-200 pb-6 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <p className="text-sm font-semibold text-sky-700">Cloud Hub</p>
-          <h1 className="mt-1 text-3xl font-bold tracking-tight">Seus arquivos em um só lugar</h1>
+          <h1 className="mt-1 text-3xl font-bold">Seus arquivos em um só lugar</h1>
           <p className="mt-2 text-sm text-slate-600">Sessão ativa: {userEmail}</p>
         </div>
         <button
-          className="rounded-md border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100"
+          className="rounded-md border border-slate-300 px-4 py-2 text-sm font-medium"
           onClick={() => void authClient.signOut()}
           type="button"
         >
           Sair
         </button>
       </header>
-
-      <section aria-labelledby="connections-heading" className="mt-8">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h2 className="text-xl font-semibold" id="connections-heading">
-              Conexões
-            </h2>
-            <p className="mt-1 text-sm text-slate-600">
-              Escolha uma conta para navegar pelos arquivos.
-            </p>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            {(['google-drive', 'dropbox'] as const).map((provider) => (
+      {notice ? <p className="mt-4 rounded bg-sky-50 p-3 text-sm text-sky-900">{notice}</p> : null}
+      {error ? <p className="mt-4 rounded bg-red-50 p-3 text-sm text-red-800">{error}</p> : null}
+      <section className="mt-8">
+        <h2 className="text-xl font-semibold">Conexões</h2>
+        <div className="mt-3 flex flex-wrap gap-2">
+          {(['all', 'google-drive', 'dropbox'] as const).map((item) => (
+            <button
+              className={`rounded-full px-3 py-1.5 text-sm ${filter === item ? 'bg-slate-900 text-white' : 'bg-slate-200'}`}
+              key={item}
+              onClick={() => {
+                setFilter(item);
+                setSelectedId(
+                  item === 'all'
+                    ? undefined
+                    : active.find((connection) => connection.provider === item)?.id,
+                );
+                setCrumbs([]);
+              }}
+              type="button"
+            >
+              {item === 'all' ? 'Todas' : names[item]}
+            </button>
+          ))}
+        </div>
+        <div className="mt-4 grid gap-3 sm:grid-cols-2">
+          {active
+            .filter((connection) => filter === 'all' || connection.provider === filter)
+            .map((connection) => (
               <button
-                className="rounded-md bg-sky-700 px-3 py-2 text-sm font-medium text-white disabled:opacity-50"
-                disabled={Boolean(connectingProvider)}
-                key={provider}
-                onClick={() => void connectProvider(provider)}
+                className="rounded-lg border border-slate-200 p-4 text-left"
+                key={connection.id}
+                onClick={() => chooseConnection(connection)}
                 type="button"
               >
-                {connectingProvider === provider
-                  ? 'Redirecionando…'
-                  : `Conectar ${providerNames[provider]}`}
+                <span className="block font-semibold text-sky-800">
+                  {names[connection.provider]}
+                </span>
+                {connection.accountName ?? connection.accountEmail ?? 'Conta conectada'}
               </button>
             ))}
-          </div>
-        </div>
-
-        {notice ? (
-          <p className="mt-4 rounded-md bg-sky-50 p-3 text-sm text-sky-900">{notice}</p>
-        ) : null}
-        {connectionError ? (
-          <p className="mt-4 rounded-md bg-red-50 p-3 text-sm text-red-800">{connectionError}</p>
-        ) : null}
-
-        <div
-          className="mt-4 flex flex-wrap gap-2"
-          role="group"
-          aria-label="Filtrar conexões por provedor"
-        >
-          {(
-            [
-              ['all', 'Todas'],
-              ['google-drive', 'Google Drive'],
-              ['dropbox', 'Dropbox'],
-            ] as const
-          ).map(([provider, label]) => (
-            <button
-              aria-pressed={providerFilter === provider}
-              className={`rounded-full px-3 py-1.5 text-sm font-medium ${
-                providerFilter === provider
-                  ? 'bg-slate-900 text-white'
-                  : 'bg-slate-200 text-slate-700 hover:bg-slate-300'
-              }`}
-              key={provider}
-              onClick={() => selectProviderFilter(provider)}
-              type="button"
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-
-        {isLoadingConnections ? (
-          <p className="mt-4 text-sm text-slate-600">Carregando conexões…</p>
-        ) : null}
-        {!isLoadingConnections && visibleConnections.length === 0 ? (
-          <p className="mt-4 rounded-lg border border-dashed border-slate-300 p-5 text-sm text-slate-600">
-            Nenhuma conexão neste filtro. Conecte uma conta Google Drive ou Dropbox para começar.
-          </p>
-        ) : null}
-        <div className="mt-4 grid gap-3 sm:grid-cols-2">
-          {visibleConnections.map((connection) => (
-            <button
-              aria-pressed={selectedConnectionId === connection.id}
-              className={`rounded-lg border p-4 text-left transition disabled:cursor-not-allowed disabled:opacity-60 ${
-                selectedConnectionId === connection.id
-                  ? 'border-sky-600 bg-sky-50 ring-1 ring-sky-600'
-                  : 'border-slate-200 bg-white hover:border-slate-400'
-              }`}
-              disabled={connection.status !== 'active'}
-              key={connection.id}
-              onClick={() => selectConnection(connection.id)}
-              type="button"
-            >
-              <span className="block text-sm font-semibold text-sky-800">
-                {providerNames[connection.provider]}
-              </span>
-              <span className="mt-1 block font-medium">
-                {connection.accountName ?? connection.accountEmail ?? 'Conta conectada'}
-              </span>
-              {connection.accountName && connection.accountEmail ? (
-                <span className="mt-1 block text-sm text-slate-600">{connection.accountEmail}</span>
-              ) : null}
-              <span className="mt-2 block text-xs font-medium uppercase tracking-wide text-slate-500">
-                {connection.status === 'active' ? 'Ativa' : `Status: ${connection.status}`}
-              </span>
-            </button>
-          ))}
         </div>
       </section>
-
-      <section aria-labelledby="files-heading" className="mt-10">
-        <div className="flex flex-col gap-3 border-b border-slate-200 pb-4 sm:flex-row sm:items-end sm:justify-between">
+      <section className="mt-10">
+        <div className="flex flex-col justify-between gap-3 border-b border-slate-200 pb-4 sm:flex-row">
           <div>
-            <h2 className="text-xl font-semibold" id="files-heading">
-              Arquivos
-            </h2>
+            <h2 className="text-xl font-semibold">Arquivos</h2>
             <p className="mt-1 text-sm text-slate-600">
-              {isAllConnectionsView
-                ? 'Raiz combinada de Google Drive e Dropbox. A busca considera somente os itens já carregados.'
-                : selectedConnection
-                  ? `Origem: ${providerNames[selectedConnection.provider]}. A busca considera somente os itens já carregados.`
-                  : 'Selecione uma conexão para ver os arquivos.'}
+              {filter === 'all' && !selectedId
+                ? 'Raiz combinada das conexões ativas.'
+                : 'Selecione um arquivo para transferir.'}
             </p>
           </div>
-          {selectedConnection || isAllConnectionsView ? (
-            <div className="flex flex-col gap-2 sm:flex-row">
-              <input
-                aria-label="Buscar nos itens carregados"
-                className="rounded-md border border-slate-300 px-3 py-2 text-sm"
-                onChange={(event) => setSearch(event.target.value)}
-                placeholder="Buscar nesta página"
-                value={search}
-              />
-              <select
-                aria-label="Ordenar arquivos"
-                className="rounded-md border border-slate-300 px-3 py-2 text-sm"
-                onChange={(event) => setSort(event.target.value as FileSort)}
-                value={sort}
-              >
-                <option value="name">Nome</option>
-                <option value="modified-desc">Modificação mais recente</option>
-              </select>
-            </div>
-          ) : null}
-        </div>
-
-        {selectedConnection ? (
-          <nav
-            aria-label="Caminho da pasta"
-            className="mt-4 flex flex-wrap items-center gap-1 text-sm"
-          >
-            <button
-              className="font-medium text-sky-700 hover:underline"
-              onClick={navigateToRoot}
-              type="button"
+          <div className="flex gap-2">
+            <input
+              aria-label="Buscar nos itens carregados"
+              className="rounded border px-3 py-2 text-sm"
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder="Buscar nesta página"
+              value={search}
+            />
+            <select
+              aria-label="Ordenar arquivos"
+              className="rounded border px-3 py-2 text-sm"
+              onChange={(event) => setSort(event.target.value as FileSort)}
+              value={sort}
             >
+              <option value="name">Nome</option>
+              <option value="modified-desc">Modificação mais recente</option>
+            </select>
+          </div>
+        </div>
+        {selected ? (
+          <nav className="mt-3 text-sm">
+            <button className="text-sky-700" onClick={() => setCrumbs([])} type="button">
               Raiz
             </button>
-            {breadcrumbs.map((breadcrumb, index) => (
-              <span className="flex items-center gap-1" key={breadcrumb.remoteId}>
-                <span className="text-slate-400">/</span>
+            {crumbs.map((crumb, index) => (
+              <span key={crumb.remoteId}>
+                {' '}
+                /{' '}
                 <button
-                  className="font-medium text-sky-700 hover:underline"
-                  onClick={() => navigateToBreadcrumb(index)}
+                  className="text-sky-700"
+                  onClick={() => setCrumbs((current) => current.slice(0, index + 1))}
                   type="button"
                 >
-                  {breadcrumb.name}
+                  {crumb.name}
                 </button>
               </span>
             ))}
           </nav>
         ) : null}
-
-        {filesError ? (
-          <p className="mt-4 rounded-md bg-red-50 p-3 text-sm text-red-800">{filesError}</p>
-        ) : null}
-        {allFilesWarning ? (
-          <p className="mt-4 rounded-md bg-amber-50 p-3 text-sm text-amber-900">
-            {allFilesWarning}
-          </p>
-        ) : null}
-        {isLoadingFiles ? (
-          <p className="mt-4 text-sm text-slate-600">Carregando arquivos…</p>
-        ) : null}
-        {(selectedConnection || isAllConnectionsView) &&
-        !isLoadingFiles &&
-        !filesError &&
-        displayedFiles.length === 0 ? (
-          <p className="mt-4 rounded-lg border border-dashed border-slate-300 p-5 text-sm text-slate-600">
-            {files.length === 0
-              ? isAllConnectionsView
-                ? 'Nenhuma conexão ativa possui itens na raiz.'
-                : 'Esta pasta está vazia.'
-              : 'Nenhum item corresponde à busca.'}
-          </p>
-        ) : null}
-
-        {displayedFiles.length > 0 ? (
-          <div className="mt-4 overflow-x-auto rounded-lg border border-slate-200 bg-white">
-            <table className="w-full min-w-[640px] text-left text-sm">
-              <thead className="bg-slate-50 text-slate-600">
-                <tr>
-                  <th className="px-4 py-3 font-semibold">Nome</th>
-                  <th className="px-4 py-3 font-semibold">Tipo</th>
-                  <th className="px-4 py-3 font-semibold">Tamanho</th>
-                  <th className="px-4 py-3 font-semibold">Modificado</th>
-                  <th className="px-4 py-3 font-semibold">Origem</th>
-                  <th className="px-4 py-3 font-semibold">AÃ§Ãµes</th>
+        <div className="mt-4 overflow-x-auto rounded border border-slate-200">
+          <table className="w-full min-w-[700px] text-left text-sm">
+            <thead className="bg-slate-50">
+              <tr>
+                <th className="px-4 py-3">Nome</th>
+                <th className="px-4 py-3">Tipo</th>
+                <th className="px-4 py-3">Tamanho</th>
+                <th className="px-4 py-3">Modificado</th>
+                <th className="px-4 py-3">Origem</th>
+                <th className="px-4 py-3">Ações</th>
+              </tr>
+            </thead>
+            <tbody>
+              {visible.map((file) => (
+                <tr className="border-t" key={`${file.connectionId}:${file.remoteId}`}>
+                  <td className="px-4 py-3">
+                    {file.kind === 'folder' ? (
+                      <button
+                        className="text-sky-700"
+                        onClick={() => {
+                          const connection = active.find((item) => item.id === file.connectionId);
+                          if (connection) chooseConnection(connection);
+                          setCrumbs([{ name: file.name, remoteId: file.remoteId }]);
+                        }}
+                        type="button"
+                      >
+                        📁 {file.name}
+                      </button>
+                    ) : (
+                      file.name
+                    )}
+                  </td>
+                  <td className="px-4 py-3">{file.kind === 'folder' ? 'Pasta' : 'Arquivo'}</td>
+                  <td className="px-4 py-3">{formatFileSize(file.sizeBytes)}</td>
+                  <td className="px-4 py-3">{formatModifiedAt(file.modifiedAt)}</td>
+                  <td className="px-4 py-3">{names[file.provider as Provider]}</td>
+                  <td className="px-4 py-3">
+                    {file.kind === 'file' ? (
+                      <button
+                        className="rounded border border-sky-700 px-2 py-1 text-sky-800"
+                        onClick={() => chooseSource(file)}
+                        type="button"
+                      >
+                        Transferir
+                      </button>
+                    ) : null}
+                  </td>
                 </tr>
-              </thead>
-              <tbody>
-                {displayedFiles.map((file) => (
-                  <tr
-                    className="border-t border-slate-100"
-                    key={`${file.connectionId}:${file.remoteId}`}
-                  >
-                    <td className="px-4 py-3 font-medium">
-                      {file.kind === 'folder' ? (
-                        <button
-                          className="text-sky-700 hover:underline"
-                          onClick={() => openFolder(file)}
-                          type="button"
-                        >
-                          📁 {file.name}
-                        </button>
-                      ) : file.webUrl ? (
-                        <a
-                          className="text-sky-700 hover:underline"
-                          href={file.webUrl}
-                          rel="noreferrer"
-                          target="_blank"
-                        >
-                          {file.name}
-                        </a>
-                      ) : (
-                        file.name
-                      )}
-                    </td>
-                    <td className="px-4 py-3 text-slate-600">
-                      {file.kind === 'folder' ? 'Pasta' : 'Arquivo'}
-                    </td>
-                    <td className="px-4 py-3 text-slate-600">{formatFileSize(file.sizeBytes)}</td>
-                    <td className="px-4 py-3 text-slate-600">
-                      {formatModifiedAt(file.modifiedAt)}
-                    </td>
-                    <td className="px-4 py-3 text-slate-600">
-                      {providerNames[file.provider as SupportedProvider]}
-                    </td>
-                    <td className="px-4 py-3">
-                      {file.kind === 'file' ? (
-                        <button
-                          className="rounded border border-sky-700 px-2 py-1 text-xs font-medium text-sky-800 hover:bg-sky-50"
-                          onClick={() => startTransfer(file)}
-                          type="button"
-                        >
-                          Transferir
-                        </button>
-                      ) : null}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        ) : null}
-
-        {nextCursor && !isAllConnectionsView ? (
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {cursor && selected ? (
           <button
-            className="mt-4 rounded-md border border-slate-300 px-4 py-2 text-sm font-medium hover:bg-slate-100 disabled:opacity-50"
-            disabled={isLoadingMore}
-            onClick={() => void loadFiles({ cursor: nextCursor, append: true })}
+            className="mt-4 rounded border px-3 py-2 text-sm"
+            onClick={() =>
+              void getFiles(selected.id, parentId, cursor).then((result) => {
+                setFiles((current) => [...current, ...result.items]);
+                setCursor(result.next);
+              })
+            }
             type="button"
           >
-            {isLoadingMore ? 'Carregando mais…' : 'Carregar mais'}
+            Carregar mais
           </button>
         ) : null}
       </section>
-
-      <section aria-labelledby="transfers-heading" className="mt-10 border-t border-slate-200 pt-8">
-        <h2 className="text-xl font-semibold" id="transfers-heading">
-          TransferÃªncias
-        </h2>
-        <p className="mt-1 text-sm text-slate-600">
-          A fila executa uma transferÃªncia por vez e nÃ£o guarda o conteÃºdo do arquivo no Cloud
-          Hub.
-        </p>
-        {transfersError ? (
-          <p className="mt-4 rounded-md bg-red-50 p-3 text-sm text-red-800">{transfersError}</p>
-        ) : null}
-        {transferSource ? (
-          <div className="mt-4 rounded-lg border border-sky-200 bg-sky-50 p-4">
-            <h3 className="font-semibold">Transferir {transferSource.name}</h3>
-            <label className="mt-3 block text-sm font-medium" htmlFor="transfer-destination">
-              Conta de destino (pasta raiz)
+      <section className="mt-10 border-t pt-8">
+        <h2 className="text-xl font-semibold">Transferências</h2>
+        <p className="mt-1 text-sm text-slate-600">O conteúdo não é armazenado no Cloud Hub.</p>
+        {source ? (
+          <div className="mt-4 rounded border border-sky-200 bg-sky-50 p-4">
+            <h3 className="font-semibold">Transferir {source.name}</h3>
+            <label className="mt-3 block text-sm font-medium">
+              Conta de destino
+              <select
+                className="mt-1 block w-full rounded border bg-white p-2"
+                onChange={(event) => {
+                  setDestinationId(event.target.value);
+                  setDestinationCrumbs([]);
+                }}
+                value={destinationId ?? ''}
+              >
+                {active.map((connection) => (
+                  <option key={connection.id} value={connection.id}>
+                    {names[connection.provider]} —{' '}
+                    {connection.accountName ?? connection.accountEmail ?? 'Conta'}
+                  </option>
+                ))}
+              </select>
             </label>
-            <select
-              className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm sm:max-w-md"
-              id="transfer-destination"
-              onChange={(event) => setTransferDestinationId(event.target.value)}
-              value={transferDestinationId ?? ''}
-            >
-              {activeConnections.map((connection) => (
-                <option key={connection.id} value={connection.id}>
-                  {providerNames[connection.provider]} â€”{' '}
-                  {connection.accountName ?? connection.accountEmail ?? 'Conta'}
-                </option>
-              ))}
-            </select>
-            <div className="mt-3 flex gap-2">
+            <div className="mt-3">
+              <p className="text-sm font-medium">Pasta de destino</p>
+              <p className="text-sm">
+                <button
+                  className="text-sky-700"
+                  onClick={() => setDestinationCrumbs([])}
+                  type="button"
+                >
+                  Raiz
+                </button>
+                {destinationCrumbs.map((crumb, index) => (
+                  <span key={crumb.remoteId}>
+                    {' '}
+                    /{' '}
+                    <button
+                      className="text-sky-700"
+                      onClick={() => setDestinationCrumbs((current) => current.slice(0, index + 1))}
+                      type="button"
+                    >
+                      {crumb.name}
+                    </button>
+                  </span>
+                ))}
+              </p>
+              <div className="mt-2 flex flex-wrap gap-2">
+                {destinationFolders.map((folder) => (
+                  <button
+                    className="rounded border bg-white px-2 py-1 text-sm"
+                    key={folder.remoteId}
+                    onClick={() =>
+                      setDestinationCrumbs((current) => [
+                        ...current,
+                        { name: folder.name, remoteId: folder.remoteId },
+                      ])
+                    }
+                    type="button"
+                  >
+                    📁 {folder.name}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <label className="mt-3 block text-sm font-medium">
+              Conflito de nome
+              <select
+                className="mt-1 block rounded border bg-white p-2"
+                onChange={(event) => setConflict(event.target.value as ConflictStrategy)}
+                value={conflict}
+              >
+                <option value="fail">Não transferir se já existir</option>
+                <option value="rename">Criar cópia com novo nome</option>
+              </select>
+            </label>
+            <div className="mt-4 flex gap-2">
               <button
-                className="rounded-md bg-sky-700 px-3 py-2 text-sm font-medium text-white disabled:opacity-50"
-                disabled={!transferDestinationId || isSubmittingTransfer}
-                onClick={() => void submitTransfer()}
+                className="rounded bg-sky-700 px-3 py-2 text-sm font-medium text-white disabled:opacity-50"
+                disabled={loading || !destinationId}
+                onClick={() => void createTransfer()}
                 type="button"
               >
-                {isSubmittingTransfer ? 'Adicionandoâ€¦' : 'Adicionar Ã  fila'}
+                {loading ? 'Adicionando…' : 'Adicionar à fila'}
               </button>
               <button
-                className="rounded-md border border-slate-300 px-3 py-2 text-sm font-medium"
-                disabled={isSubmittingTransfer}
-                onClick={() => setTransferSource(undefined)}
+                className="rounded border px-3 py-2 text-sm"
+                onClick={() => setSource(undefined)}
                 type="button"
               >
                 Cancelar
@@ -903,48 +579,48 @@ export function Dashboard({ userEmail }: { readonly userEmail: string }) {
             </div>
           </div>
         ) : null}
-        {transfers.length === 0 ? (
-          <p className="mt-4 text-sm text-slate-600">Nenhuma transferÃªncia criada.</p>
-        ) : (
-          <div className="mt-4 overflow-x-auto rounded-lg border border-slate-200 bg-white">
-            <table className="w-full min-w-[620px] text-left text-sm">
-              <thead className="bg-slate-50 text-slate-600">
-                <tr>
-                  <th className="px-4 py-3 font-semibold">Arquivo</th>
-                  <th className="px-4 py-3 font-semibold">Status</th>
-                  <th className="px-4 py-3 font-semibold">Progresso</th>
-                  <th className="px-4 py-3 font-semibold">AÃ§Ãµes</th>
+        <div className="mt-4 overflow-x-auto rounded border border-slate-200">
+          <table className="w-full min-w-[650px] text-left text-sm">
+            <thead className="bg-slate-50">
+              <tr>
+                <th className="px-4 py-3">Arquivo</th>
+                <th className="px-4 py-3">Status</th>
+                <th className="px-4 py-3">Progresso</th>
+                <th className="px-4 py-3">Conflito</th>
+                <th className="px-4 py-3">Ações</th>
+              </tr>
+            </thead>
+            <tbody>
+              {transfers.map((transfer) => (
+                <tr className="border-t" key={transfer.id}>
+                  <td className="px-4 py-3">{transfer.sourceName}</td>
+                  <td className="px-4 py-3">{transfer.status}</td>
+                  <td className="px-4 py-3">
+                    {formatFileSize(Number(transfer.progressBytes))}
+                    {transfer.sourceSizeBytes
+                      ? ` de ${formatFileSize(Number(transfer.sourceSizeBytes))}`
+                      : ''}
+                    {transfer.errorCode ? ` (${transfer.errorCode})` : ''}
+                  </td>
+                  <td className="px-4 py-3">
+                    {transfer.conflictStrategy === 'rename' ? 'Renomear' : 'Não sobrescrever'}
+                  </td>
+                  <td className="px-4 py-3">
+                    {['queued', 'running', 'retrying'].includes(transfer.status) ? (
+                      <button
+                        className="rounded border border-red-300 px-2 py-1 text-red-800"
+                        onClick={() => void cancelTransfer(transfer.id)}
+                        type="button"
+                      >
+                        Cancelar
+                      </button>
+                    ) : null}
+                  </td>
                 </tr>
-              </thead>
-              <tbody>
-                {transfers.map((transfer) => (
-                  <tr className="border-t border-slate-100" key={transfer.id}>
-                    <td className="px-4 py-3 font-medium">{transfer.sourceName}</td>
-                    <td className="px-4 py-3 capitalize">{transfer.status}</td>
-                    <td className="px-4 py-3 text-slate-600">
-                      {formatFileSize(Number(transfer.progressBytes))}
-                      {transfer.sourceSizeBytes
-                        ? ` de ${formatFileSize(Number(transfer.sourceSizeBytes))}`
-                        : ''}
-                      {transfer.errorCode ? ` (${transfer.errorCode})` : ''}
-                    </td>
-                    <td className="px-4 py-3">
-                      {transfer.status === 'queued' || transfer.status === 'retrying' ? (
-                        <button
-                          className="rounded border border-red-300 px-2 py-1 text-xs font-medium text-red-800 hover:bg-red-50"
-                          onClick={() => void cancelTransfer(transfer.id)}
-                          type="button"
-                        >
-                          Cancelar
-                        </button>
-                      ) : null}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
+              ))}
+            </tbody>
+          </table>
+        </div>
       </section>
     </main>
   );

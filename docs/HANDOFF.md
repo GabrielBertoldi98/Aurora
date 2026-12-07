@@ -4,7 +4,7 @@
 
 ## Estado atual
 
-As Fases 0 a 5 e 7 a 9 estão concluídas. O Cloud Hub já possui autenticação interna, arquitetura de adaptadores, integrações Google Drive e Dropbox reais validadas, recuperação de senha validada com envio real pelo Resend, dashboard unificado e transferências assíncronas Google Drive ↔ Dropbox. O OneDrive permanece adiado; a PoC do MEGA encerrou em no-go por segurança.
+As Fases 0 a 5 e 7 a 10 estão concluídas. O Cloud Hub já possui autenticação interna, arquitetura de adaptadores, integrações Google Drive e Dropbox reais validadas, recuperação de senha validada com envio real pelo Resend, dashboard unificado e transferências assíncronas Google Drive ↔ Dropbox. O OneDrive permanece adiado; a PoC do MEGA encerrou em no-go por segurança.
 
 ## Retomada rápida para a próxima sessão
 
@@ -29,6 +29,15 @@ As Fases 0 a 5 e 7 a 9 estão concluídas. O Cloud Hub já possui autenticação
 - **Fase 7:** dashboard autenticado e explorador unificado para Google Drive e Dropbox, com raiz combinada no filtro Todas, navegação por pastas, paginação por conexão e busca/ordenação locais.
 - **Fase 8:** PoC MEGA concluída em no-go. O modelo oficial avaliado exige senha inicial ou sessão prévia e não oferece autorização delegada segura para o backend multiusuário; nenhum código, credencial ou migração MEGA foi adicionado.
 - **Fase 9:** transferências assíncronas entre Google Drive e Dropbox: tabelas `transfer`/`transfer_log`, fila BullMQ no Redis, worker isolado, streaming direto entre provedores, progresso, retentativas e cancelamento de trabalhos pendentes. As contas devem ser reconectadas com permissões de conteúdo antes do primeiro uso.
+- **Fase 10:** correção de UTF-8 no dashboard, seleção de pasta de destino, estratégia explícita de conflito e cancelamento cooperativo de transferências em execução.
+
+## Fase 10 — operação de transferências
+
+- O dashboard foi regravado em UTF-8 e não possui sequências de caracteres corrompidas ou caracteres de substituição.
+- A pessoa usuária navega pelas pastas da conta de destino antes de enfileirar o arquivo.
+- O padrão continua seguro: em conflito, a transferência falha sem sobrescrever. A alternativa explícita `rename` cria uma cópia com nome diferente.
+- Cancelar uma transferência em execução muda seu estado para `cancelled`; o worker consulta esse estado durante o streaming e interrompe o fluxo cooperativamente.
+- A exportação de documentos nativos do Google Workspace e a retomada de upload entre reinicializações permanecem para uma fase futura.
 
 ## Fase 9 — transferência de arquivos
 

@@ -11,6 +11,7 @@ export interface UploadCloudFileInput {
   readonly userId: string;
   readonly parentRemoteId: string | null;
   readonly fileName: string;
+  readonly conflictStrategy: 'fail' | 'rename';
   readonly mimeType: string | null;
   readonly sizeBytes: bigint | null;
   readonly stream: Readable;
@@ -18,7 +19,12 @@ export interface UploadCloudFileInput {
 
 export class ProviderTransferError extends Error {
   constructor(
-    readonly code: 'authentication-required' | 'provider-unavailable' | 'transfer-not-supported',
+    readonly code:
+      | 'authentication-required'
+      | 'destination-conflict'
+      | 'provider-unavailable'
+      | 'transfer-cancelled'
+      | 'transfer-not-supported',
     readonly retryable: boolean,
   ) {
     super(code);

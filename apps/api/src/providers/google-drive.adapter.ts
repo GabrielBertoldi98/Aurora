@@ -42,6 +42,10 @@ const googleTransferMetadataSchema = z.object({
   size: z.string().regex(/^\d+$/).optional(),
 });
 
+const googleExistingFilesSchema = z.object({
+  files: z.array(z.object({ id: z.string().min(1) })).default([]),
+});
+
 @Injectable()
 export class GoogleDriveAdapter implements CloudProviderAdapter {
   readonly provider = 'google-drive' as const;
@@ -145,6 +149,7 @@ export class GoogleDriveAdapter implements CloudProviderAdapter {
       input.connectionId,
       input.userId,
     );
+    const fileName = await this.resolveDestinationName(input, accessToken);
     const startUrl = new URL('https://www.googleapis.com/upload/drive/v3/files');
     startUrl.searchParams.set('uploadType', 'resumable');
     startUrl.searchParams.set('supportsAllDrives', 'true');
@@ -159,7 +164,7 @@ export class GoogleDriveAdapter implements CloudProviderAdapter {
           : {}),
       },
       body: JSON.stringify({
-        name: input.fileName,
+        name: fileName,
         ...(input.parentRemoteId ? { parents: [input.parentRemoteId] } : {}),
       }),
     });
@@ -223,6 +228,62 @@ export class GoogleDriveAdapter implements CloudProviderAdapter {
     }
 
     return googleTransferMetadataSchema.parse(await response.json());
+  }
+
+  private async resolveDestinationName(
+    input: UploadCloudFileInput,
+    accessToken: string,
+  ): Promise<string> {
+    if (!(await this.destinationNameExists(input.parentRemoteId, input.fileName, accessToken))) {
+      return input.fileName;
+    }
+
+    if (input.conflictStrategy === 'fail') {
+      throw new ProviderTransferError('destination-conflict', false);
+    }
+
+    const extensionIndex = input.fileName.lastIndexOf('.');
+    const baseName = extensionIndex > 0 ? input.fileName.slice(0, extensionIndex) : input.fileName;
+    const extension = extensionIndex > 0 ? input.fileName.slice(extensionIndex) : '';
+    for (let attempt = 2; attempt <= 100; attempt++) {
+      const candidate = `${baseName} (${attempt})${extension}`;
+      if (!(await this.destinationNameExists(input.parentRemoteId, candidate, accessToken))) {
+        return candidate;
+      }
+    }
+
+    throw new ProviderTransferError('destination-conflict', false);
+  }
+
+  private async destinationNameExists(
+    parentRemoteId: string | null,
+    fileName: string,
+    accessToken: string,
+  ): Promise<boolean> {
+    const escapedName = fileName.replaceAll("'", "\\'");
+    const parent = (parentRemoteId ?? 'root').replaceAll("'", "\\'");
+    const url = new URL('https://www.googleapis.com/drive/v3/files');
+    url.searchParams.set(
+      'q',
+      `'${parent}' in parents and name = '${escapedName}' and trashed = false`,
+    );
+    url.searchParams.set('fields', 'files(id)');
+    url.searchParams.set('pageSize', '1');
+    url.searchParams.set('supportsAllDrives', 'true');
+    url.searchParams.set('includeItemsFromAllDrives', 'true');
+    const response = await fetch(url, { headers: { authorization: `Bearer ${accessToken}` } });
+
+    if (response.status === 401) {
+      throw new ProviderTransferError('authentication-required', false);
+    }
+    if (!response.ok) {
+      throw new ProviderTransferError(
+        'provider-unavailable',
+        response.status >= 500 || response.status === 429,
+      );
+    }
+
+    return googleExistingFilesSchema.parse(await response.json()).files.length > 0;
   }
 
   private toCloudFile(

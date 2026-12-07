@@ -55,6 +55,7 @@ export class TransfersService {
         destinationConnectionId: input.destinationConnectionId,
         destinationParentRemoteId: input.destinationParentRemoteId ?? null,
         destinationName: input.destinationName,
+        conflictStrategy: input.conflictStrategy,
         logs: { create: { event: 'queued' } },
       },
     });
@@ -102,11 +103,13 @@ export class TransfersService {
       throw new BadRequestException('Transfer was not found.');
     }
 
-    if (transfer.status !== 'queued' && transfer.status !== 'retrying') {
-      throw new ConflictException('Only a queued transfer can be cancelled.');
+    if (['succeeded', 'failed', 'cancelled'].includes(transfer.status)) {
+      throw new ConflictException('A finished transfer cannot be cancelled.');
     }
 
-    await this.queue.remove(transfer.id);
+    if (transfer.status === 'queued' || transfer.status === 'retrying') {
+      await this.queue.remove(transfer.id);
+    }
     const cancelled = await prisma.transfer.update({
       where: { id: transfer.id },
       data: {
@@ -125,7 +128,9 @@ export class TransfersService {
     sourceRemoteId: string;
     sourceName: string;
     destinationConnectionId: string;
+    destinationParentRemoteId: string | null;
     destinationName: string;
+    conflictStrategy: string;
     status: string;
     progressBytes: bigint;
     sourceSizeBytes: bigint | null;
@@ -141,7 +146,9 @@ export class TransfersService {
       sourceRemoteId: transfer.sourceRemoteId,
       sourceName: transfer.sourceName,
       destinationConnectionId: transfer.destinationConnectionId,
+      destinationParentRemoteId: transfer.destinationParentRemoteId,
       destinationName: transfer.destinationName,
+      conflictStrategy: transfer.conflictStrategy as TransferSummary['conflictStrategy'],
       status: transfer.status as TransferSummary['status'],
       progressBytes: transfer.progressBytes.toString(),
       sourceSizeBytes: transfer.sourceSizeBytes?.toString() ?? null,

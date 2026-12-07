@@ -7,6 +7,7 @@ import { ProviderTransferError } from '../providers/file-transfer.js';
 import { GoogleDriveAdapter } from '../providers/google-drive.adapter.js';
 
 type ProgressCallback = (progressBytes: bigint) => void;
+type CancellationCheck = () => Promise<boolean>;
 type TransferWithConnections = Transfer & {
   readonly sourceConnection: { readonly provider: string };
   readonly destinationConnection: { readonly provider: string };
@@ -19,7 +20,11 @@ export class TransferContentService {
     @Inject(DropboxAdapter) private readonly dropbox: DropboxAdapter,
   ) {}
 
-  async transfer(transfer: TransferWithConnections, onProgress: ProgressCallback): Promise<void> {
+  async transfer(
+    transfer: TransferWithConnections,
+    onProgress: ProgressCallback,
+    isCancelled: CancellationCheck,
+  ): Promise<void> {
     const source = this.getAdapter(transfer.sourceConnection.provider);
     const destination = this.getAdapter(transfer.destinationConnection.provider);
     const downloaded = await source.downloadFile({
@@ -28,11 +33,30 @@ export class TransferContentService {
       remoteId: transfer.sourceRemoteId,
     });
     let transferred = 0n;
+    let lastCancellationCheck = 0n;
     const progress = new Transform({
       transform(chunk: Buffer, _encoding, callback) {
         transferred += BigInt(chunk.length);
-        onProgress(transferred);
-        callback(null, chunk);
+        const checkCancellation = transferred - lastCancellationCheck >= 1_048_576n;
+        if (!checkCancellation) {
+          onProgress(transferred);
+          callback(null, chunk);
+          return;
+        }
+
+        lastCancellationCheck = transferred;
+        void isCancelled().then(
+          (cancelled) => {
+            if (cancelled) {
+              callback(new ProviderTransferError('transfer-cancelled', false));
+              return;
+            }
+
+            onProgress(transferred);
+            callback(null, chunk);
+          },
+          (error: unknown) => callback(error as Error),
+        );
       },
     });
 
@@ -43,6 +67,7 @@ export class TransferContentService {
       userId: transfer.userId,
       parentRemoteId: transfer.destinationParentRemoteId,
       fileName: transfer.destinationName,
+      conflictStrategy: transfer.conflictStrategy === 'rename' ? 'rename' : 'fail',
       mimeType: transfer.sourceMimeType ?? downloaded.mimeType,
       sizeBytes: transfer.sourceSizeBytes ?? downloaded.sizeBytes,
       stream: downloaded.stream.pipe(progress),

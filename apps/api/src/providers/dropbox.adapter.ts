@@ -164,6 +164,7 @@ export class DropboxAdapter implements CloudProviderAdapter {
         offset,
         destinationPath,
         Buffer.alloc(0),
+        input.conflictStrategy,
       );
       return;
     }
@@ -174,7 +175,14 @@ export class DropboxAdapter implements CloudProviderAdapter {
       pending = { value: chunk, done: false };
     }
 
-    await this.finishUploadSession(accessToken, sessionId, offset, destinationPath, pending.value);
+    await this.finishUploadSession(
+      accessToken,
+      sessionId,
+      offset,
+      destinationPath,
+      pending.value,
+      input.conflictStrategy,
+    );
   }
 
   private async getMetadata(path: string, accessToken: string) {
@@ -261,6 +269,7 @@ export class DropboxAdapter implements CloudProviderAdapter {
     offset: number,
     path: string,
     chunk: Buffer,
+    conflictStrategy: UploadCloudFileInput['conflictStrategy'],
   ): Promise<void> {
     const response = await fetch('https://content.dropboxapi.com/2/files/upload_session/finish', {
       method: 'POST',
@@ -269,7 +278,13 @@ export class DropboxAdapter implements CloudProviderAdapter {
         'content-type': 'application/octet-stream',
         'dropbox-api-arg': JSON.stringify({
           cursor: { session_id: sessionId, offset },
-          commit: { path, mode: 'add', autorename: false, mute: false, strict_conflict: true },
+          commit: {
+            path,
+            mode: 'add',
+            autorename: conflictStrategy === 'rename',
+            mute: false,
+            strict_conflict: conflictStrategy === 'fail',
+          },
         }),
       },
       body: chunk as never,
@@ -280,6 +295,10 @@ export class DropboxAdapter implements CloudProviderAdapter {
   private throwForUploadResponse(response: Response): void {
     if (response.status === 401) {
       throw new ProviderTransferError('authentication-required', false);
+    }
+
+    if (response.status === 409) {
+      throw new ProviderTransferError('destination-conflict', false);
     }
 
     if (!response.ok) {

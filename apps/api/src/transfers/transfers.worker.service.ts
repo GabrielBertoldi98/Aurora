@@ -63,20 +63,30 @@ export class TransfersWorkerService implements OnModuleDestroy {
 
     let lastPersistedProgress = 0n;
     try {
-      await this.content.transfer(transfer, (progressBytes) => {
-        if (progressBytes - lastPersistedProgress < 1_048_576n) {
-          return;
-        }
+      await this.content.transfer(
+        transfer,
+        (progressBytes) => {
+          if (progressBytes - lastPersistedProgress < 1_048_576n) {
+            return;
+          }
 
-        lastPersistedProgress = progressBytes;
-        void prisma.transfer.update({
-          where: { id: transfer.id },
-          data: { progressBytes },
-        });
-      });
+          lastPersistedProgress = progressBytes;
+          void prisma.transfer.updateMany({
+            where: { id: transfer.id, status: 'running' },
+            data: { progressBytes },
+          });
+        },
+        async () => {
+          const current = await prisma.transfer.findUnique({
+            where: { id: transfer.id },
+            select: { status: true },
+          });
+          return current?.status === 'cancelled';
+        },
+      );
 
-      await prisma.transfer.update({
-        where: { id: transfer.id },
+      await prisma.transfer.updateMany({
+        where: { id: transfer.id, status: 'running' },
         data: {
           status: 'succeeded',
           progressBytes: transfer.sourceSizeBytes ?? lastPersistedProgress,
@@ -87,6 +97,9 @@ export class TransfersWorkerService implements OnModuleDestroy {
       });
     } catch (error) {
       const providerError = error instanceof ProviderTransferError ? error : undefined;
+      if (providerError?.code === 'transfer-cancelled') {
+        return;
+      }
       const retryable = providerError?.retryable ?? false;
       const errorCode = providerError?.code ?? 'transfer-failed';
       const willRetry = retryable && attempt < maxAttempts;

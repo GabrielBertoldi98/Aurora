@@ -96,6 +96,14 @@ As Fases 0 a 5 e 7 a 9 foram concluídas. Google Drive, Dropbox e recuperação 
 - O OAuth agora pede somente as permissões adicionais necessárias: leitura de conteúdo no Google Drive e leitura/escrita de conteúdo no Dropbox. As conexões antigas não ganham permissões automaticamente: devem ser reconectadas pela pessoa usuária antes de transferir.
 - O fluxo foi validado em 07/12/2026 com uma transferência real de arquivo entre provedores, mantendo o conteúdo fora do Cloud Hub.
 
+### Fase 10 — transferências seguras e usabilidade
+
+- Corrigida a codificação UTF-8 da interface para que textos com acentuação sejam exibidos corretamente.
+- A transferência agora permite navegar e escolher uma pasta de destino em Google Drive ou Dropbox.
+- Adicionadas estratégias explícitas para conflito de nome: interromper sem sobrescrever ou criar uma cópia renomeada.
+- O cancelamento é aceito também para transferências em execução; o worker interrompe cooperativamente o fluxo ao identificar o cancelamento.
+- A lista de transferências informa a estratégia de conflito escolhida e mantém os estados seguros já existentes.
+
 ## Tecnologias utilizadas
 
 | Tecnologia        | Uso no projeto                                                                                                  |

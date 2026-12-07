@@ -9,6 +9,8 @@ export const transferStatusSchema = z.enum([
   'cancelled',
 ]);
 
+export const transferConflictStrategySchema = z.enum(['fail', 'rename']);
+
 export const createTransferSchema = z.object({
   sourceConnectionId: z.string().min(1).max(191),
   sourceRemoteId: z.string().min(1).max(1024),
@@ -36,6 +38,7 @@ export const createTransferSchema = z.object({
     .refine((name) => !/[\\/\0]/.test(name), {
       message: 'The destination file name must not contain a path.',
     }),
+  conflictStrategy: transferConflictStrategySchema.default('fail'),
 });
 
 export const transferSummarySchema = z.object({
@@ -44,7 +47,9 @@ export const transferSummarySchema = z.object({
   sourceRemoteId: z.string().min(1),
   sourceName: z.string().min(1),
   destinationConnectionId: z.string().min(1),
+  destinationParentRemoteId: z.string().min(1).nullable(),
   destinationName: z.string().min(1),
+  conflictStrategy: transferConflictStrategySchema,
   status: transferStatusSchema,
   progressBytes: z.string().regex(/^\d+$/),
   sourceSizeBytes: z.string().regex(/^\d+$/).nullable(),
@@ -57,4 +62,5 @@ export const transferSummarySchema = z.object({
 
 export type CreateTransfer = z.infer<typeof createTransferSchema>;
 export type TransferStatus = z.infer<typeof transferStatusSchema>;
+export type TransferConflictStrategy = z.infer<typeof transferConflictStrategySchema>;
 export type TransferSummary = z.infer<typeof transferSummarySchema>;
