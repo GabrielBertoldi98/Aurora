@@ -140,6 +140,7 @@ export function Dashboard({ userEmail }: { readonly userEmail: string }) {
   const [destinationFolders, setDestinationFolders] = useState<CloudFile[]>([]);
   const [conflict, setConflict] = useState<ConflictStrategy>('fail');
   const [loading, setLoading] = useState(false);
+  const [connecting, setConnecting] = useState<Provider>();
 
   const active = useMemo(
     () => connections.filter((item) => item.status === 'active'),
@@ -308,6 +309,31 @@ export function Dashboard({ userEmail }: { readonly userEmail: string }) {
     }
     await loadTransfers();
   }
+  async function connectProvider(provider: Provider) {
+    setConnecting(provider);
+    setError(undefined);
+    try {
+      const response = await fetch(`/api/cloud-connections/${provider}/connect`, {
+        method: 'POST',
+        credentials: 'same-origin',
+      });
+      const payload: unknown = await response.json();
+      if (
+        !response.ok ||
+        !isRecord(payload) ||
+        typeof payload.authorizationUrl !== 'string' ||
+        !payload.authorizationUrl.startsWith('https://')
+      ) {
+        throw new Error(`Não foi possível iniciar a conexão com ${names[provider]}.`);
+      }
+      window.location.assign(payload.authorizationUrl);
+    } catch (reason) {
+      setError(
+        reason instanceof Error ? reason.message : `Não foi possível conectar ${names[provider]}.`,
+      );
+      setConnecting(undefined);
+    }
+  }
 
   return (
     <main className="mx-auto min-h-screen max-w-6xl p-6 sm:p-10">
@@ -328,7 +354,22 @@ export function Dashboard({ userEmail }: { readonly userEmail: string }) {
       {notice ? <p className="mt-4 rounded bg-sky-50 p-3 text-sm text-sky-900">{notice}</p> : null}
       {error ? <p className="mt-4 rounded bg-red-50 p-3 text-sm text-red-800">{error}</p> : null}
       <section className="mt-8">
-        <h2 className="text-xl font-semibold">Conexões</h2>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 className="text-xl font-semibold">Conexões</h2>
+          <div className="flex gap-2">
+            {(['google-drive', 'dropbox'] as const).map((provider) => (
+              <button
+                className="rounded bg-sky-700 px-3 py-2 text-sm font-medium text-white disabled:opacity-50"
+                disabled={Boolean(connecting)}
+                key={provider}
+                onClick={() => void connectProvider(provider)}
+                type="button"
+              >
+                {connecting === provider ? 'Redirecionando…' : `Conectar ${names[provider]}`}
+              </button>
+            ))}
+          </div>
+        </div>
         <div className="mt-3 flex flex-wrap gap-2">
           {(['all', 'google-drive', 'dropbox'] as const).map((item) => (
             <button
